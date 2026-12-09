@@ -19,7 +19,7 @@
 use {
     anyhow::anyhow,
     rust_icu_sys as sys,
-    std::{ffi, os, convert::TryInto},
+    std::{convert::TryFrom, ffi, os},
     thiserror::Error,
 };
 
@@ -191,6 +191,7 @@ pub fn buffered_string_method_with_retry<F>(
 where
     F: FnMut(*mut os::raw::c_char, i32, *mut sys::UErrorCode) -> i32,
 {
+    let buffer_capacity_i32 = i32::try_from(buffer_capacity).map_err(Error::wrapper)?;
     let mut status = Error::OK_CODE;
     let mut buf: Vec<u8> = vec![0; buffer_capacity];
 
@@ -199,25 +200,20 @@ where
         assert!(Error::is_ok(status));
         method_to_call(
             buf.as_mut_ptr() as *mut os::raw::c_char,
-            buffer_capacity as i32,
+            buffer_capacity_i32,
             &mut status,
         )
     };
 
     // ICU methods are inconsistent in whether they silently truncate the output or treat
     // the overflow as an error, so we need to check both cases.
-    if status == sys::UErrorCode::U_BUFFER_OVERFLOW_ERROR ||
-       (Error::is_ok(status) &&
-            full_len > buffer_capacity
-                .try_into()
-                .map_err(|e| Error::wrapper(e))?) {
-
+    if status == sys::UErrorCode::U_BUFFER_OVERFLOW_ERROR
+        || (Error::is_ok(status) && full_len > buffer_capacity_i32)
+    {
         status = Error::OK_CODE;
         assert!(full_len > 0);
-        let full_len: usize = full_len
-            .try_into()
-            .map_err(|e| Error::wrapper(e))?;
-        buf.resize(full_len, 0);
+        let full_len_usize = usize::try_from(full_len).map_err(Error::wrapper)?;
+        buf.resize(full_len_usize, 0);
 
         // Same unsafe requirements as above, plus full_len must be exactly the output
         // buffer size.
@@ -225,7 +221,7 @@ where
             assert!(Error::is_ok(status));
             method_to_call(
                 buf.as_mut_ptr() as *mut os::raw::c_char,
-                full_len as i32,
+                full_len,
                 &mut status,
             )
         };
@@ -235,10 +231,8 @@ where
 
     // Adjust the size of the buffer here.
     if full_len >= 0 {
-        let full_len: usize = full_len
-            .try_into()
-            .map_err(|e| Error::wrapper(e))?;
-        buf.resize(full_len, 0);
+        let full_len_usize = usize::try_from(full_len).map_err(Error::wrapper)?;
+        buf.resize(full_len_usize, 0);
     }
     String::from_utf8(buf).map_err(|e| e.utf8_error().into())
 }
@@ -536,6 +530,17 @@ mod tests {
         for test in tests {
             assert!(parse_ok(test).is_err(), "for test: {:?}", test.clone());
         }
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn test_buffered_string_rejects_capacity_exceeding_i32_max() {
+        let too_large = (i32::MAX as usize) + 1;
+        let res = buffered_string_method_with_retry(
+            |_, _, _| panic!("FFI callback must not run when capacity exceeds i32::MAX"),
+            too_large,
+        );
+        assert!(matches!(res, Err(Error::Wrapper(_))));
     }
 }
 

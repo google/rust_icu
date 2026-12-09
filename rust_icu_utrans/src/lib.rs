@@ -140,16 +140,21 @@ impl UTransliterator {
         rules: Option<&ustring::UChar>,
         dir: sys::UTransDirection,
     ) -> Result<Self, common::Error> {
+        let id_len = i32::try_from(id.len()).map_err(common::Error::wrapper)?;
+        let rules_len = match rules {
+            Some(r) => i32::try_from(r.len()).map_err(common::Error::wrapper)?,
+            None => 0,
+        };
         let mut status = common::Error::OK_CODE;
         let mut parse_status = common::NO_PARSE_ERROR.clone();
         let rep = unsafe {
             assert!(common::Error::is_ok(status));
             versioned_function!(utrans_openU)(
                 id.as_c_ptr(),
-                id.len() as i32,
+                id_len,
                 dir,
                 rules.map_or(0 as *const sys::UChar, |r| r.as_c_ptr()),
-                rules.as_ref().map_or(0, |r| r.len()) as i32,
+                rules_len,
                 &mut parse_status,
                 &mut status,
             )
@@ -170,7 +175,8 @@ impl UTransliterator {
         let rep =
             unsafe { versioned_function!(utrans_getUnicodeID)(self.rep.as_ptr(), &mut id_len) };
         assert_ne!(rep, 0 as *const sys::UChar);
-        let id_buf = unsafe { slice::from_raw_parts(rep, id_len as usize) }.to_vec();
+        let id_len_usize = usize::try_from(id_len).map_err(common::Error::wrapper)?;
+        let id_buf = unsafe { slice::from_raw_parts(rep, id_len_usize) }.to_vec();
         let id = ustring::UChar::from(id_buf);
         String::try_from(&id)
     }
@@ -212,7 +218,8 @@ impl UTransliterator {
         };
         common::Error::ok_preflight(status)?;
         let mut status = common::Error::OK_CODE;
-        let mut rules: Vec<sys::UChar> = vec![0; rules_len as usize];
+        let rules_len_usize = usize::try_from(rules_len).map_err(common::Error::wrapper)?;
+        let mut rules: Vec<sys::UChar> = vec![0; rules_len_usize];
         unsafe {
             assert!(common::Error::is_ok(status));
             versioned_function!(utrans_toRules)(
@@ -248,13 +255,17 @@ impl UTransliterator {
         &mut self,
         pattern: Option<&ustring::UChar>,
     ) -> Result<(), common::Error> {
+        let pattern_len = match pattern {
+            Some(p) => i32::try_from(p.len()).map_err(common::Error::wrapper)?,
+            None => 0,
+        };
         let mut status = common::Error::OK_CODE;
         unsafe {
             assert!(common::Error::is_ok(status));
             versioned_function!(utrans_setFilter)(
                 self.rep.as_ptr(),
                 pattern.map_or(0 as *const sys::UChar, |p| p.as_c_ptr()),
-                pattern.as_ref().map_or(0, |p| p.len()) as i32,
+                pattern_len,
                 &mut status,
             )
         }
@@ -276,7 +287,7 @@ impl UTransliterator {
         text: &ustring::UChar,
     ) -> Result<ustring::UChar, common::Error> {
         let start: i32 = 0;
-        let text_len = text.len() as i32;
+        let text_len = i32::try_from(text.len()).map_err(common::Error::wrapper)?;
         let mut trans_text = text.clone();
         let mut trans_text_len = text_len;
         let mut limit = text_len;
@@ -302,7 +313,9 @@ impl UTransliterator {
             // Transliterated text is longer than source text, so resize buffer
             // and try again.
             trans_text = text.clone();
-            trans_text.resize(trans_text_len as usize);
+            let trans_text_len_usize =
+                usize::try_from(trans_text_len).map_err(common::Error::wrapper)?;
+            trans_text.resize(trans_text_len_usize);
             limit = text_len;
             let mut status = common::Error::OK_CODE;
             let mut length = text_len;
@@ -312,7 +325,7 @@ impl UTransliterator {
                     self.rep.as_ptr(),
                     trans_text.as_mut_c_ptr(),
                     &mut length,
-                    trans_text_len as i32,
+                    trans_text_len,
                     start,
                     &mut limit,
                     &mut status,
@@ -320,10 +333,11 @@ impl UTransliterator {
             }
             common::Error::ok_or_warning(status)?;
         }
-        if trans_text.len() > limit as usize {
+        let limit_usize = usize::try_from(limit).map_err(common::Error::wrapper)?;
+        if trans_text.len() > limit_usize {
             // Transliterated text is shorter than source text, so truncate
             // buffer to new length.
-            trans_text.resize(limit as usize);
+            trans_text.resize(limit_usize);
         }
         Ok(trans_text)
     }
@@ -333,7 +347,8 @@ impl UTransliterator {
     /// Implements `utrans_unregisterID`.
     pub fn unregister(id: &str) -> Result<(), common::Error> {
         let id = ustring::UChar::try_from(id)?;
-        unsafe { versioned_function!(utrans_unregisterID)(id.as_c_ptr(), id.len() as i32) }
+        let id_len = i32::try_from(id.len()).map_err(common::Error::wrapper)?;
+        unsafe { versioned_function!(utrans_unregisterID)(id.as_c_ptr(), id_len) }
         Ok(())
     }
 }

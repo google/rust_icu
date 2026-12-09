@@ -173,6 +173,7 @@ impl UBreakIterator {
         locale: &uloc::ULoc,
         text: &ustring::UChar,
     ) -> Result<Self, common::Error> {
+        let text_len = i32::try_from(text.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         // Clone text and get locale as a CString for break iterator to own.
         let locale = locale.as_c_str();
@@ -183,7 +184,7 @@ impl UBreakIterator {
                 type_,
                 locale.as_ptr(),
                 text.as_c_ptr(),
-                text.len() as i32,
+                text_len,
                 &mut status,
             )
         };
@@ -215,6 +216,8 @@ impl UBreakIterator {
         rules: &ustring::UChar,
         text: &ustring::UChar,
     ) -> Result<Self, common::Error> {
+        let rules_len = i32::try_from(rules.len()).map_err(common::Error::wrapper)?;
+        let text_len = i32::try_from(text.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         let mut parse_status = common::NO_PARSE_ERROR;
         // Clone text and rules for break iterator to own.
@@ -224,9 +227,9 @@ impl UBreakIterator {
             assert!(common::Error::is_ok(status));
             versioned_function!(ubrk_openRules)(
                 rules.as_c_ptr(),
-                rules.len() as i32,
+                rules_len,
                 text.as_c_ptr(),
-                text.len() as i32,
+                text_len,
                 &mut parse_status,
                 &mut status,
             )
@@ -260,6 +263,8 @@ impl UBreakIterator {
         rules: &Vec<u8>,
         text: &ustring::UChar,
     ) -> Result<Self, common::Error> {
+        let rules_len = i32::try_from(rules.len()).map_err(common::Error::wrapper)?;
+        let text_len = i32::try_from(text.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         // Clone text and binary rules for break iterator to own.
         let rules = rules.clone();
@@ -268,9 +273,9 @@ impl UBreakIterator {
             assert!(common::Error::is_ok(status));
             versioned_function!(ubrk_openBinaryRules)(
                 rules.as_ptr() as *const raw::c_uchar,
-                rules.len() as i32,
+                rules_len,
                 text.as_c_ptr(),
-                text.len() as i32,
+                text_len,
                 &mut status,
             )
         };
@@ -304,7 +309,8 @@ impl UBreakIterator {
         common::Error::ok_preflight(status)?;
         // Use determined length to get the actual binary rules.
         let mut status = common::Error::OK_CODE;
-        let mut rules = vec![0; rules_len as usize];
+        let rules_len_usize = usize::try_from(rules_len).map_err(common::Error::wrapper)?;
+        let mut rules = vec![0; rules_len_usize];
         unsafe {
             assert!(common::Error::is_ok(status));
             versioned_function!(ubrk_getBinaryRules)(
@@ -363,6 +369,7 @@ impl UBreakIterator {
 
     /// Implements `ubrk_setText`.
     pub fn set_text_ustring(&mut self, text: &ustring::UChar) -> Result<(), common::Error> {
+        let text_len = i32::try_from(text.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         // Clone text and take ownership.
         let text = text.clone();
@@ -371,7 +378,7 @@ impl UBreakIterator {
             versioned_function!(ubrk_setText)(
                 self.rep.as_ptr(),
                 text.as_c_ptr(),
-                text.len() as i32,
+                text_len,
                 &mut status,
             );
         }
@@ -496,7 +503,8 @@ impl UBreakIterator {
         };
         common::Error::ok_preflight(status)?;
         let mut status = common::Error::OK_CODE;
-        let mut rules: Vec<i32> = vec![0; rules_len as usize];
+        let rules_len_usize = usize::try_from(rules_len).map_err(common::Error::wrapper)?;
+        let mut rules: Vec<i32> = vec![0; rules_len_usize];
         unsafe {
             assert!(common::Error::is_ok(status));
             versioned_function!(ubrk_getRuleStatusVec)(

@@ -45,7 +45,7 @@ impl TryFrom<String> for Text {
     ///
     /// Implements `utext_openUTF8` from ICU4C.
     fn try_from(s: String) -> Result<Self, Self::Error> {
-        let len = s.len() as i64;
+        let len = i64::try_from(s.len()).map_err(common::Error::wrapper)?;
         let mut bytes = s.into_bytes();
         bytes.push(0); // NUL terminator; utext_clone deep reads len+1 bytes
         // SAFETY: bytes is valid and alive; open_utf8_owned deep-clones into ICU storage
@@ -59,7 +59,7 @@ impl TryFrom<&str> for Text {
 
     /// Implements `utext_openUTF8` from ICU4C.
     fn try_from(s: &str) -> Result<Self, Self::Error> {
-        let len = s.len() as i64;
+        let len = i64::try_from(s.len()).map_err(common::Error::wrapper)?;
         let mut bytes = s.as_bytes().to_vec();
         bytes.push(0);
         unsafe { Self::open_utf8_owned(bytes.as_ptr() as *const raw::c_char, len) }

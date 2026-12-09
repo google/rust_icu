@@ -21,7 +21,7 @@ use {
     rust_icu_ustring as ustring,
     rust_icu_ustring::buffered_uchar_method_with_retry,
 };
-use std::convert::{TryFrom, TryInto};
+use std::convert::TryFrom;
 
 #[derive(Debug)]
 pub struct UNormalizer {
@@ -92,6 +92,7 @@ impl UNormalizer {
         &self,
         norm: &ustring::UChar
         ) -> Result<ustring::UChar, common::Error> {
+        let norm_len = i32::try_from(norm.len()).map_err(common::Error::wrapper)?;
         const CAPACITY: usize = 200;
         buffered_uchar_method_with_retry!(
             norm_uchar,
@@ -103,7 +104,7 @@ impl UNormalizer {
             versioned_function!(unorm2_normalize),
             self.rep.as_ptr(),
             norm.as_c_ptr(),
-            norm.len() as i32,
+            norm_len,
             )?;
         Ok(result)
     }

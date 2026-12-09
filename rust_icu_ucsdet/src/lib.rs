@@ -34,6 +34,7 @@ use {
     rust_icu_sys::versioned_function,
     rust_icu_uenum::Enumeration,
     std::{
+        convert::TryFrom,
         ffi::CStr,
         marker::PhantomData,
         mem::transmute,
@@ -84,12 +85,13 @@ impl<'detector> CharsetDetector<'detector> {
     ///
     /// `text` should live longer than [self].
     pub fn set_text<'b: 'detector>(&mut self, text: &'b [u8]) -> Result<(), common::Error> {
+        let text_len = i32::try_from(text.len()).map_err(common::Error::wrapper)?;
         let mut status = sys::UErrorCode::U_ZERO_ERROR;
         unsafe {
             versioned_function!(ucsdet_setText)(
                 self.rep.as_ptr(),
                 text.as_ptr() as *const c_char,
-                text.len() as i32,
+                text_len,
                 &mut status,
             );
         }
@@ -98,12 +100,13 @@ impl<'detector> CharsetDetector<'detector> {
 
     /// Set the declared encoding for the charset detection.
     pub fn set_declared_encoding(&self, encoding: &str) -> Result<(), common::Error> {
+        let encoding_len = i32::try_from(encoding.len()).map_err(common::Error::wrapper)?;
         let mut status = sys::UErrorCode::U_ZERO_ERROR;
         unsafe {
             versioned_function!(ucsdet_setDeclaredEncoding)(
                 self.rep.as_ptr(),
                 encoding.as_ptr() as *const c_char,
-                encoding.len() as i32,
+                encoding_len,
                 &mut status,
             );
         }
@@ -138,7 +141,8 @@ impl<'detector> CharsetDetector<'detector> {
         if len == 0 {
             return Ok(&[]);
         }
-        let slice = unsafe { std::slice::from_raw_parts_mut(charset_match, len as usize) };
+        let len_usize = usize::try_from(len).map_err(common::Error::wrapper)?;
+        let slice = unsafe { std::slice::from_raw_parts_mut(charset_match, len_usize) };
         for ele in slice.iter() {
             assert!(!ele.is_null())
         }
@@ -219,17 +223,18 @@ impl<'charset> CharsetMatch<'charset> {
     /// Get the entire input text as a UChar string, placing it into
     /// a caller-supplied buffer
     pub fn get_uchars(&self, buf: &mut [sys::UChar]) -> Result<usize, common::Error> {
+        let buf_len = i32::try_from(buf.len()).map_err(common::Error::wrapper)?;
         let mut status = sys::UErrorCode::U_ZERO_ERROR;
         let len = unsafe {
             versioned_function!(ucsdet_getUChars)(
                 self.rep.as_ptr(),
                 buf.as_mut_ptr(),
-                buf.len() as i32,
+                buf_len,
                 &mut status,
             )
         };
         common::Error::ok_or_warning(status)?;
-        Ok(len as usize)
+        usize::try_from(len).map_err(common::Error::wrapper)
     }
 }
 
