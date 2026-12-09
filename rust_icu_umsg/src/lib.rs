@@ -62,8 +62,7 @@
 //!     )?;
 //!
 //!     let fmt = umsg::UMessageFormat::try_from(&msg, &loc)?;
-//!     let mut hello = ustring::UChar::try_from("Hello! Добар дан!")?;
-//!     hello.make_z();
+//!     let hello = ustring::UChar::try_from("Hello! Добар дан!")?;
 //!     let result = umsg::message_format!(
 //!       fmt,
 //!       { 43.4 => Double },
@@ -342,6 +341,10 @@ impl UMessageFormat {
 /// ## Strings
 ///
 /// We determined by code inspection that the string format must be `rust_icu_ustring::UChar`.
+/// String arguments are automatically NUL-terminated before being passed to ICU, so callers do
+/// not need to call [rust_icu_ustring::UChar::make_z] (though passing an already-terminated
+/// `UChar` remains harmless). Because `umsg_format` reads strings as NUL-terminated `UChar*`,
+/// any embedded NUL code unit truncates the string as seen by ICU.
 ///
 /// # Example use
 ///
@@ -374,8 +377,7 @@ impl UMessageFormat {
 ///   )?;
 ///
 ///   let fmt = umsg::UMessageFormat::try_from(&msg, &loc)?;
-///   let mut hello = ustring::UChar::try_from("Hello! Добар дан!")?;
-///   hello.make_z();
+///   let hello = ustring::UChar::try_from("Hello! Добар дан!")?;
 ///   let result = umsg::message_format!(
 ///     fmt,
 ///     { 43.4 => Double },
@@ -439,7 +441,7 @@ macro_rules! checkarg {
 #[doc(hidden)]
 pub unsafe fn format_args<A: FormatArgs>(
     fmt: &UMessageFormat,
-    args: A,
+    mut args: A,
 ) -> Result<String, common::Error> {
     // `umsg_format` is variadic and reads as many arguments as the pattern
     // refers to, whatever the caller passed. Supplying too few makes it read
@@ -459,6 +461,8 @@ pub unsafe fn format_args<A: FormatArgs>(
             )));
         }
     }
+
+    args.prepare();
 
     const CAP: usize = 1024;
     let mut status = common::Error::OK_CODE;
@@ -502,6 +506,10 @@ mod sealed {
 #[doc(hidden)]
 pub trait FormatArg: Sealed {
     type Raw;
+
+    /// Ensures the argument is ready to be passed to `umsg_format`.
+    fn prepare(&mut self) {}
+
     fn to_raw(&self) -> Self::Raw;
 }
 
@@ -516,6 +524,17 @@ impl FormatArg for f64 {
 impl Sealed for ustring::UChar {}
 impl FormatArg for ustring::UChar {
     type Raw = *const UChar;
+
+    fn prepare(&mut self) {
+        // `umsg_format` reads string arguments via `va_arg(ap, UChar*)` with no
+        // length parameter, scanning until a NUL code unit (`0x0000`). `UChar`
+        // values produced by e.g. `TryFrom<&str>` are not NUL-terminated, so
+        // append a terminator before handing the pointer to ICU. If the caller
+        // already called `make_z()`, the extra trailing NUL is harmless because
+        // ICU stops at the first one.
+        self.make_z();
+    }
+
     fn to_raw(&self) -> Self::Raw {
         self.as_c_ptr()
     }
@@ -544,6 +563,11 @@ pub trait FormatArgs: Sealed {
     #[doc(hidden)]
     const ARITY: usize;
 
+    /// Prepares all arguments for passing to `umsg_format` (e.g. NUL-terminating
+    /// string buffers). Must be called before [`FormatArgs::format`].
+    #[doc(hidden)]
+    fn prepare(&mut self);
+
     #[doc(hidden)]
     unsafe fn format(
         &self,
@@ -560,6 +584,14 @@ macro_rules! impl_format_args_for_tuples {
             impl<$($param: FormatArg,)*> Sealed for ($($param,)*) {}
             impl<$($param: FormatArg,)*> FormatArgs for ($($param,)*) {
                 const ARITY: usize = [$($crate::__std::stringify!($param)),*].len();
+
+                fn prepare(&mut self) {
+                    #[allow(non_snake_case)]
+                    let ($($param,)*) = self;
+                    $(
+                        $crate::FormatArg::prepare($param);
+                    )*
+                }
 
                 unsafe fn format(
                     &self,
@@ -686,11 +718,7 @@ mod tests {
 
         // The initial buffer inside `format_args` holds 1024 UTF-16 units.
         let long = "x".repeat(4096);
-        // `umsg_format` is variadic, so a String argument carries no length and
-        // ICU reads it until a NUL. `UChar::try_from` does not add one, so the
-        // argument must be terminated explicitly or ICU reads past its end.
-        let mut arg = ustring::UChar::try_from(long.as_str())?;
-        arg.make_z();
+        let arg = ustring::UChar::try_from(long.as_str())?;
 
         let result = message_format!(fmt, { arg => String })?;
         assert_eq!(long.len(), result.len());
@@ -877,6 +905,80 @@ mod tests {
 
         let result = message_format!(fmt, { arg => String })?;
         assert_eq!("{1} is literal, this is not", result);
+        Ok(())
+    }
+
+    /// `UChar` values from `TryFrom<&str>` are not NUL-terminated; `message_format!` must
+    /// NUL-terminate them before passing their pointer to ICU's variadic `umsg_format`.
+    #[test]
+    fn format_string_without_make_z() -> Result<(), common::Error> {
+        let loc = uloc::ULoc::try_from("en-US")?;
+        let msg = ustring::UChar::try_from("Greeting: {0}")?;
+        let fmt = crate::UMessageFormat::try_from(&msg, &loc)?;
+
+        let hello = ustring::UChar::try_from("Hello! Добар дан!")?;
+        assert_eq!(
+            "Greeting: Hello! Добар дан!",
+            message_format!(fmt, { hello => String })?
+        );
+
+        // An empty `UChar` is backed by an empty `Vec`, whose `as_ptr()` is a dangling
+        // non-null pointer. Without NUL termination, ICU dereferences it immediately.
+        let empty = ustring::UChar::try_from("")?;
+        assert_eq!("Greeting: ", message_format!(fmt, { empty => String })?);
+
+        let pair_msg = ustring::UChar::try_from("{0} - {1}")?;
+        let pair_fmt = crate::UMessageFormat::try_from(&pair_msg, &loc)?;
+        let first = ustring::UChar::try_from("alpha")?;
+        let second = ustring::UChar::try_from("beta")?;
+        assert_eq!(
+            "alpha - beta",
+            message_format!(pair_fmt, { first => String }, { second => String })?
+        );
+
+        let embedded_nul = ustring::UChar::try_from("foo\0bar")?;
+        assert_eq!(
+            "Greeting: foo",
+            message_format!(fmt, { embedded_nul => String })?
+        );
+        Ok(())
+    }
+
+    /// `UMessageFormat::try_format` must also NUL-terminate `UChar` arguments automatically.
+    #[test]
+    fn try_format_string_without_make_z() -> Result<(), common::Error> {
+        let loc = uloc::ULoc::try_from("en-US")?;
+        let msg = ustring::UChar::try_from("Value: {0}")?;
+        let fmt = crate::UMessageFormat::try_from(&msg, &loc)?;
+
+        let text = ustring::UChar::try_from("hello")?;
+        // SAFETY: `{0}` expects a single string argument.
+        assert_eq!("Value: hello", unsafe { fmt.try_format((text,)) }?);
+
+        let empty = ustring::UChar::try_from("")?;
+        // SAFETY: `{0}` expects a single string argument.
+        assert_eq!("Value: ", unsafe { fmt.try_format((empty,)) }?);
+        Ok(())
+    }
+
+    /// Callers that still call `make_z()` explicitly continue to get identical output.
+    #[test]
+    fn format_string_with_make_z_is_still_supported() -> Result<(), common::Error> {
+        let loc = uloc::ULoc::try_from("en-US")?;
+        let msg = ustring::UChar::try_from("Value: {0}")?;
+        let fmt = crate::UMessageFormat::try_from(&msg, &loc)?;
+
+        let mut text = ustring::UChar::try_from("already terminated")?;
+        text.make_z();
+        assert_eq!(
+            "Value: already terminated",
+            message_format!(fmt, { text => String })?
+        );
+
+        let mut empty = ustring::UChar::try_from("")?;
+        empty.make_z();
+        // SAFETY: `{0}` expects a single string argument.
+        assert_eq!("Value: ", unsafe { fmt.try_format((empty,)) }?);
         Ok(())
     }
 }
