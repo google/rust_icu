@@ -104,7 +104,7 @@ impl UListFormatter {
         let list_ustr = UCharArray::try_from(list)?;
         const CAPACITY: usize = 200;
         let capacity_i32 = i32::try_from(CAPACITY).map_err(common::Error::wrapper)?;
-        let (pointers, strlens, _len) = unsafe { list_ustr.as_pascal_strings() };
+        let (pointers, strlens, _len) = list_ustr.as_pascal_strings();
 
         // This is similar to buffered_string_method_with_retry, except the buffer
         // consists of [sys::UChar]s.
@@ -115,8 +115,8 @@ impl UListFormatter {
             assert!(common::Error::is_ok(status));
             versioned_function!(ulistfmt_format)(
                 self.rep.as_ptr(),
-                pointers as *const *const sys::UChar,
-                strlens as *const i32,
+                pointers,
+                strlens,
                 len_i32,
                 buf.as_mut_ptr(),
                 capacity_i32,
@@ -134,8 +134,8 @@ impl UListFormatter {
                 assert!(common::Error::is_ok(status), "status: {:?}", status);
                 versioned_function!(ulistfmt_format)(
                     self.rep.as_ptr(),
-                    pointers as *const *const sys::UChar,
-                    strlens as *const i32,
+                    pointers,
+                    strlens,
                     len_i32,
                     buf.as_mut_ptr(),
                     full_len,
@@ -196,68 +196,24 @@ where
     }
 }
 
-impl AsRef<Vec<ustring::UChar>> for UCharArray {
-    fn as_ref(&self) -> &Vec<ustring::UChar> {
-        &self.elements
-    }
-}
-
 impl UCharArray {
-    /// Returns the elements of the array decomposed as "pascal strings", i.e.
-    /// separating out the pointers, the sizes of each individual string included,
-    /// and the total size of the array.
-    pub unsafe fn as_pascal_strings(self) -> (*mut *mut sys::UChar, *mut *mut i32, usize) {
-        let pointers = self.pointers.as_ptr() as *mut *mut sys::UChar;
-        let strlens = self.strlens.as_ptr() as *mut *mut i32;
-        let len = self.elements.len();
-        // Since 'self' was not moved anywhere in this method, we need to forget it before we
-        // return pointers to its content, else all the pointers will be invalidated.
-        std::mem::forget(self);
-        (pointers, strlens, len)
+    /// Returns borrowed raw pointers to the element pointers and their lengths,
+    /// along with the total number of elements.
+    ///
+    /// The returned pointers remain valid only for as long as `self` is alive
+    /// and unmodified.
+    fn as_pascal_strings(&self) -> (*const *const sys::UChar, *const i32, usize) {
+        (
+            self.pointers.as_ptr(),
+            self.strlens.as_ptr(),
+            self.elements.len(),
+        )
     }
 
     /// Returns the number of elements in the array.
-    #[allow(dead_code)] // Not used in production code yet.
-    pub fn len(&self) -> usize {
+    #[cfg(test)]
+    fn len(&self) -> usize {
         self.elements.len()
-    }
-
-    /// Assembles an [UCharArray] from parts (ostensibly, obtained through
-    /// [UCharArray::as_pascal_strings] above.  Unsafe, as there is no guarantee
-    /// that the pointers are well-formed.
-    ///
-    /// Takes ownership away from the pointers and strlens.  Requires that
-    /// `len` is equal to the capacities and lengths of the vectors described by
-    /// `pointers` and `strlens`.
-    #[allow(dead_code)]
-    pub unsafe fn from_raw_parts(
-        pointers: *mut *mut sys::UChar,
-        strlens: *mut *mut i32,
-        len: usize,
-    ) -> UCharArray {
-        let pointers_vec: Vec<*mut sys::UChar> = Vec::from_raw_parts(pointers, len, len);
-        let strlens_vec: Vec<i32> = Vec::from_raw_parts(strlens as *mut i32, len, len);
-
-        let elements = pointers_vec.into_iter().zip(strlens_vec);
-        let elements = elements
-            .map(|(ptr, len): (*mut sys::UChar, i32)| {
-                assert!(len >= 0);
-                let len_i32 = len as usize;
-                let raw: Vec<sys::UChar> = Vec::from_raw_parts(ptr, len_i32, len_i32);
-                ustring::UChar::from(raw)
-            })
-            .collect::<Vec<ustring::UChar>>();
-        let pointers = elements.iter().map(|e| e.as_c_ptr()).collect();
-        let strlens = elements
-            .iter()
-            .map(|e| i32::try_from(e.len()).expect("element length exceeds i32::MAX"))
-            .collect();
-
-        UCharArray {
-            elements,
-            pointers,
-            strlens,
-        }
     }
 }
 
@@ -270,14 +226,22 @@ mod testing {
         let array = UCharArray::try_from(&["eenie", "meenie", "minie", "moe"][..])
             .expect("created with success");
         let array_len = array.len();
-        let (strings, strlens, len) = unsafe { array.as_pascal_strings() };
+        let (strings, strlens, len) = array.as_pascal_strings();
         assert_eq!(len, array_len);
 
-        let reconstructed = unsafe { UCharArray::from_raw_parts(strings, strlens, len) };
-        let result = reconstructed
-            .as_ref()
+        // Verify the borrowed pointers and lengths match the original strings
+        // without taking ownership or leaking `array`.
+        let ptrs = unsafe { std::slice::from_raw_parts(strings, len) };
+        let lens = unsafe { std::slice::from_raw_parts(strlens, len) };
+        let result = ptrs
             .iter()
-            .map(|e| String::try_from(e).expect("conversion is a success"))
+            .zip(lens.iter())
+            .map(|(&ptr, &elem_len)| {
+                let slice =
+                    unsafe { std::slice::from_raw_parts(ptr, usize::try_from(elem_len).unwrap()) };
+                let u = ustring::UChar::from(slice.to_vec());
+                String::try_from(&u).expect("conversion is a success")
+            })
             .collect::<Vec<String>>();
         assert_eq!(vec!["eenie", "meenie", "minie", "moe"], result);
     }
@@ -309,5 +273,16 @@ mod testing {
         .expect("has list format");
         let result = formatter.format(&array).expect("formatting succeeds");
         assert_eq!("Kwik, Kwek of Kwak", result);
+    }
+
+    #[test]
+    fn test_formatting_longer_than_initial_buffer() {
+        let long_a = "a".repeat(300);
+        let long_b = "b".repeat(300);
+        let formatter = crate::UListFormatter::try_new("en-US").expect("has list format");
+        let result = formatter
+            .format(&[long_a.as_str(), long_b.as_str()])
+            .expect("formatting succeeds");
+        assert_eq!(format!("{} and {}", long_a, long_b), result);
     }
 }
