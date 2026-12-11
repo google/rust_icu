@@ -70,6 +70,7 @@ impl UNumberFormatter {
         skeleton: &ustring::UChar,
         locale: &uloc::ULoc,
     ) -> Result<UNumberFormatter, common::Error> {
+        let skeleton_len = i32::try_from(skeleton.len()).map_err(common::Error::wrapper)?;
         let mut status = sys::UErrorCode::U_ZERO_ERROR;
 
         // Uses the "with error" flavor of the constructor, which allows more
@@ -79,7 +80,7 @@ impl UNumberFormatter {
             assert!(common::Error::is_ok(status));
             versioned_function!(unumf_openForSkeletonAndLocaleWithError)(
                 skeleton.as_c_ptr(),
-                skeleton.len() as i32,
+                skeleton_len,
                 locale.label().as_ptr() as *const std::os::raw::c_char,
                 &mut parse_status,
                 &mut status,
@@ -116,13 +117,14 @@ impl UNumberFormatter {
 
     /// Implements `unumf_formatDecimal`. Since 0.3.1.
     pub fn format_decimal(&self, value: &str) -> Result<UFormattedNumber, common::Error> {
+        let value_len = i32::try_from(value.len()).map_err(common::Error::wrapper)?;
         let mut status = sys::UErrorCode::U_ZERO_ERROR;
         let mut result = UFormattedNumber::try_new()?;
         unsafe {
             versioned_function!(unumf_formatDecimal)(
                 self.rep.as_ptr(),
                 value.as_ptr() as *const std::os::raw::c_char,
-                value.len() as i32,
+                value_len,
                 result.as_c_mut_ptr(),
                 &mut status,
             )

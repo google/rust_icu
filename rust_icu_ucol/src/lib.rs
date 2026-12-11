@@ -118,15 +118,16 @@ impl UCollator {
     ///
     /// Implements `ucol_strcoll`
     pub fn strcoll(&self, first: &ustring::UChar, second: &ustring::UChar) -> Ordering {
+        let first_len = i32::try_from(first.len()).expect("first string length exceeds i32::MAX");
+        let second_len =
+            i32::try_from(second.len()).expect("second string length exceeds i32::MAX");
         let result = unsafe {
-            assert!(first.len() <= std::i32::MAX as usize);
-            assert!(second.len() <= std::i32::MAX as usize);
             versioned_function!(ucol_strcoll)(
                 self.rep.as_ptr(),
                 first.as_c_ptr(),
-                first.len() as i32,
+                first_len,
                 second.as_c_ptr(),
-                second.len() as i32,
+                second_len,
             )
         };
         UCollator::to_rust_ordering(result)
@@ -138,24 +139,28 @@ impl UCollator {
     ///
     /// Implements `ucol_getSortKey`
     pub fn get_sort_key(&self, source: &ustring::UChar) -> Vec<u8> {
+        let source_len =
+            i32::try_from(source.len()).expect("source string length exceeds i32::MAX");
         // Preflight to see how long the buffer should be.
         let result_length: i32 = unsafe {
             versioned_function!(ucol_getSortKey)(
                 self.rep.as_ptr(),
                 source.as_c_ptr(),
-                source.len() as i32,
+                source_len,
                 std::ptr::null_mut(),
                 0,
             )
         };
-        let mut result: Vec<u8> = vec![0; result_length as usize];
+        let result_len_usize =
+            usize::try_from(result_length).expect("ucol_getSortKey returned negative length");
+        let mut result: Vec<u8> = vec![0; result_len_usize];
         unsafe {
             versioned_function!(ucol_getSortKey)(
                 self.rep.as_ptr(),
                 source.as_c_ptr(),
-                source.len() as i32,
+                source_len,
                 result.as_mut_ptr(),
-                result.len() as i32,
+                result_length,
             )
         };
         result
@@ -176,18 +181,20 @@ impl UCollator {
         first: impl AsRef<str>,
         second: impl AsRef<str>,
     ) -> Result<Ordering, common::Error> {
+        let first = first.as_ref();
+        let second = second.as_ref();
+        let first_len = i32::try_from(first.len()).map_err(common::Error::wrapper)?;
+        let second_len = i32::try_from(second.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         // Unsafety note:
         // - AsRef is always well formed UTF-8 in rust.
         let result = unsafe {
-            assert!(first.as_ref().len() <= std::i32::MAX as usize);
-            assert!(second.as_ref().len() <= std::i32::MAX as usize);
             versioned_function!(ucol_strcollUTF8)(
                 self.rep.as_ptr(),
-                first.as_ref().as_ptr() as *const ::std::os::raw::c_char,
-                first.as_ref().len() as i32,
-                second.as_ref().as_ptr() as *const ::std::os::raw::c_char,
-                second.as_ref().len() as i32,
+                first.as_ptr() as *const ::std::os::raw::c_char,
+                first_len,
+                second.as_ptr() as *const ::std::os::raw::c_char,
+                second_len,
                 &mut status,
             )
         };

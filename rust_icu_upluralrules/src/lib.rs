@@ -29,7 +29,7 @@ use {
     rust_icu_sys::{self as sys, versioned_function, *},
     rust_icu_uenum as uenum, rust_icu_ustring as ustring,
     rust_icu_ustring::buffered_uchar_method_with_retry,
-    std::{convert::TryFrom, convert::TryInto, ffi, ptr},
+    std::{convert::TryFrom, ffi, ptr},
 };
 
 /// The "plural rules" formatter struct.  Create a new instance with [UPluralRules::try_new], or

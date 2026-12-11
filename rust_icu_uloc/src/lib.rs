@@ -25,7 +25,7 @@ use {
     std::{
         cmp::Ordering,
         collections::HashMap,
-        convert::{From, TryFrom, TryInto},
+        convert::{From, TryFrom},
         ffi, fmt,
         os::raw,
     },
@@ -690,6 +690,8 @@ pub fn accept_language(
         })
         .collect();
 
+    let accept_list_len = i32::try_from(accept_list.len()).map_err(common::Error::wrapper)?;
+
     let available_locales: Vec<ULoc> = available_locales
         .into_iter()
         .map(|item| item.into())
@@ -704,7 +706,7 @@ pub fn accept_language(
                 len,
                 &mut accept_result,
                 accept_list.as_mut_ptr(),
-                accept_list.len() as i32,
+                accept_list_len,
                 available_locales.repr(),
                 error,
             )

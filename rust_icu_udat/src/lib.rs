@@ -25,7 +25,7 @@ use {
     rust_icu_common as common, rust_icu_sys as sys, rust_icu_sys::versioned_function,
     rust_icu_ucal as ucal, rust_icu_uloc as uloc, rust_icu_ustring as ustring,
 };
-use std::convert::{TryFrom, TryInto};
+use std::convert::TryFrom;
 
 /// Implements `UDateTimePatternGenerator`. Since 0.5.1.
 #[derive(Debug)]
@@ -75,6 +75,7 @@ impl UDatePatternGenerator {
 
     /// Implements `udatpg_getBestPattern`. Since 0.5.1.
     pub fn get_best_pattern_ustring(&self, skeleton: &ustring::UChar) -> Result<ustring::UChar, common::Error> {
+        let skeleton_len = i32::try_from(skeleton.len()).map_err(common::Error::wrapper)?;
         const BUFFER_CAPACITY: usize = 180;
         ustring::buffered_uchar_method_with_retry!(
             get_best_pattern_impl,
@@ -85,7 +86,8 @@ impl UDatePatternGenerator {
         get_best_pattern_impl(
             versioned_function!(udatpg_getBestPattern),
             self.rep.as_ptr(),
-            skeleton.as_c_ptr(), skeleton.len() as i32,
+            skeleton.as_c_ptr(),
+            skeleton_len,
             )
     }
 }
@@ -192,8 +194,10 @@ impl UDateFormat {
         let (tz_id_ptr, tz_id_len): (*const rust_icu_sys::UChar, i32) = if tz_id.len() == 0 {
             (std::ptr::null(), 0i32)
         } else {
-            (tz_id.as_c_ptr(), tz_id.len() as i32)
+            let tz_id_len = i32::try_from(tz_id.len()).map_err(common::Error::wrapper)?;
+            (tz_id.as_c_ptr(), tz_id_len)
         };
+        let pattern_len = i32::try_from(pattern.len()).map_err(common::Error::wrapper)?;
 
         // Requires that all pointers be valid. Should be guaranteed by all
         // objects passed into this function.
@@ -206,7 +210,7 @@ impl UDateFormat {
                 tz_id_ptr,
                 tz_id_len,
                 pattern.as_c_ptr(),
-                pattern.len() as i32,
+                pattern_len,
                 &mut status,
             )
         };
@@ -243,27 +247,24 @@ impl UDateFormat {
         datetime: &ustring::UChar,
         position: usize,
     ) -> Result<Parsed, common::Error> {
+        let datetime_len = i32::try_from(datetime.len()).map_err(common::Error::wrapper)?;
+        let mut end_position = i32::try_from(position).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
-        let mut _unused_pos: i32 = 0;
 
-        // We do not expect positions that exceed the range of i32.
-        let mut end_position: i32 = position as i32;
         // Requires that self.rep, and datetime are valid values.  Ensured by
         // the guaranteses of UDateFormat and ustring::UChar.
         let date = unsafe {
             versioned_function!(udat_parse)(
                 self.rep,
                 datetime.as_c_ptr(),
-                datetime.len() as i32,
+                datetime_len,
                 &mut end_position,
                 &mut status,
             )
         };
         common::Error::ok_or_warning(status)?;
-        Ok(Parsed {
-            date,
-            end_position: end_position as usize,
-        })
+        let end_position = usize::try_from(end_position).map_err(common::Error::wrapper)?;
+        Ok(Parsed { date, end_position })
     }
 
     /// Formats a date using this formatter.
@@ -273,6 +274,7 @@ impl UDateFormat {
         // This approach follows the recommended practice for unicode conversions: adopt a
         // resonably-sized buffer, then repeat the conversion if it fails the first time around.
         const CAP: usize = 1024;
+        let cap_i32 = i32::try_from(CAP).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         let mut result = ustring::UChar::new_with_capacity(CAP);
 
@@ -284,19 +286,20 @@ impl UDateFormat {
 
         // Requires that result is a buffer at least as long as CAP and that
         // self.rep is a valid pointer to a `sys::UDateFormat` structure.
-        let total_size = unsafe {
+        let total_size_i32 = unsafe {
             assert!(common::Error::is_ok(status));
             versioned_function!(udat_format)(
                 self.rep,
                 date_to_format,
                 result.as_mut_c_ptr(),
-                CAP as i32,
+                cap_i32,
                 &mut field_position_unused,
                 &mut status,
             )
-        } as usize;
+        };
         common::Error::ok_or_warning(status)?;
-        result.resize(total_size as usize);
+        let total_size = usize::try_from(total_size_i32).map_err(common::Error::wrapper)?;
+        result.resize(total_size);
         if total_size > CAP {
             // Requires that result is a buffer that has length and capacity of
             // exactly total_size, and that self.rep is a valid pointer to
@@ -307,7 +310,7 @@ impl UDateFormat {
                     self.rep,
                     date_to_format,
                     result.as_mut_c_ptr(),
-                    total_size as i32,
+                    total_size_i32,
                     &mut field_position_unused,
                     &mut status,
                 );
@@ -599,6 +602,23 @@ mod tests {
             let actual = gen.get_best_pattern(&test.skeleton)?;
             assert_eq!(actual, test.expected, "for test: {:?}", &test);
         }
+        Ok(())
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn parse_from_position_rejects_position_exceeding_i32_max() -> Result<(), common::Error> {
+        let loc = uloc::ULoc::try_from("en-US")?;
+        let tz_id = ustring::UChar::try_from("America/New_York")?;
+        let pattern = ustring::UChar::try_from("yyyy-MM-dd")?;
+        let format = UDateFormat::new_with_pattern(&loc, &tz_id, &pattern)?;
+        let datetime = ustring::UChar::try_from("2018-10-30")?;
+
+        let err = format
+            .parse_from_position(&datetime, (i32::MAX as usize) + 1)
+            .err()
+            .expect("position exceeding i32::MAX must fail");
+        assert!(matches!(err, common::Error::Wrapper(_)));
         Ok(())
     }
 }

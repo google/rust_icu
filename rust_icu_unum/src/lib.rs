@@ -26,7 +26,7 @@ use {
     rust_icu_sys::versioned_function,
     rust_icu_uformattable as uformattable, rust_icu_uloc as uloc, rust_icu_ustring as ustring,
     rust_icu_ustring::buffered_uchar_method_with_retry,
-    std::{convert::TryFrom, convert::TryInto, ptr},
+    std::{convert::TryFrom, ptr},
 };
 
 /// Generates a getter and setter method for a simple attribute with a value
@@ -127,6 +127,7 @@ impl UNumberFormat {
         pattern: &ustring::UChar,
         locale: &uloc::ULoc,
     ) -> Result<UNumberFormat, common::Error> {
+        let pattern_len = i32::try_from(pattern.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         let mut parse = common::NO_PARSE_ERROR.clone();
         let loc = locale.as_c_str();
@@ -138,8 +139,7 @@ impl UNumberFormat {
             versioned_function!(unum_open)(
                 style,
                 pattern.as_c_ptr(),
-                // Mostly OK...
-                pattern.len() as i32,
+                pattern_len,
                 loc.as_ptr(),
                 &mut parse,
                 &mut status,
@@ -221,6 +221,7 @@ impl UNumberFormat {
     /// Implements `unum_formatDecimal`. Since 0.3.1.
     pub fn format_decimal_ustring(&self, decimal: &str) -> Result<ustring::UChar, common::Error> {
         use std::os::raw;
+        let decimal_len = i32::try_from(decimal.len()).map_err(common::Error::wrapper)?;
         const CAPACITY: usize = 200;
 
         buffered_uchar_method_with_retry!(
@@ -238,7 +239,7 @@ impl UNumberFormat {
             versioned_function!(unum_formatDecimal),
             self.rep.as_ptr(),
             decimal.as_ptr() as *const raw::c_char,
-            decimal.len() as i32,
+            decimal_len,
             0 as *mut sys::UFieldPosition,
         )
     }
@@ -307,6 +308,7 @@ impl UNumberFormat {
         text: &ustring::UChar,
         parse_position: Option<i32>,
     ) -> Result<uformattable::UFormattable<'a>, common::Error> {
+        let text_len = i32::try_from(text.len()).map_err(common::Error::wrapper)?;
         let mut fmt = uformattable::UFormattable::try_new()?;
         let mut status = common::Error::OK_CODE;
         let mut pos = parse_position.unwrap_or(0);
@@ -316,7 +318,7 @@ impl UNumberFormat {
                 self.rep.as_ptr(),
                 fmt.as_mut_ptr(),
                 text.as_c_ptr(),
-                text.len() as i32,
+                text_len,
                 &mut pos,
                 &mut status,
             )
@@ -412,6 +414,7 @@ impl UNumberFormat {
         tag: sys::UNumberFormatTextAttribute,
         new_value: &ustring::UChar,
     ) -> Result<(), common::Error> {
+        let new_value_len = i32::try_from(new_value.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         unsafe {
             assert!(common::Error::is_ok(status));
@@ -419,7 +422,7 @@ impl UNumberFormat {
                 self.rep.as_ptr(),
                 tag,
                 new_value.as_c_ptr(),
-                new_value.len() as i32,
+                new_value_len,
                 &mut status,
             )
         };
@@ -494,6 +497,7 @@ impl UNumberFormat {
         symbol: sys::UNumberFormatSymbol,
         value: &ustring::UChar,
     ) -> Result<(), common::Error> {
+        let value_len = i32::try_from(value.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         unsafe {
             assert!(common::Error::is_ok(status));
@@ -501,7 +505,7 @@ impl UNumberFormat {
                 self.rep.as_ptr(),
                 symbol,
                 value.as_c_ptr(),
-                value.len() as i32,
+                value_len,
                 &mut status,
             );
         };

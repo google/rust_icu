@@ -164,6 +164,7 @@ impl UMessageFormat {
         pattern: &ustring::UChar,
         locale: &uloc::ULoc,
     ) -> Result<UMessageFormat, common::Error> {
+        let pattern_len = i32::try_from(pattern.len()).map_err(common::Error::wrapper)?;
         let pstr = pattern.as_c_ptr();
         let loc = locale.as_c_str();
         let mut status = common::Error::OK_CODE;
@@ -173,7 +174,7 @@ impl UMessageFormat {
             assert!(common::Error::is_ok(status));
             versioned_function!(umsg_open)(
                 pstr,
-                pattern.len() as i32,
+                pattern_len,
                 loc.as_ptr(),
                 &mut parse_status,
                 &mut status,
@@ -465,34 +466,36 @@ pub unsafe fn format_args<A: FormatArgs>(
     args.prepare();
 
     const CAP: usize = 1024;
+    let cap_i32 = i32::try_from(CAP).map_err(common::Error::wrapper)?;
     let mut status = common::Error::OK_CODE;
     let mut result = ustring::UChar::new_with_capacity(CAP);
 
-    let total_size =
-        args.format(fmt.rep.rep, result.as_mut_c_ptr(), CAP as i32, &mut status) as usize;
+    let total_size_i32 = args.format(fmt.rep.rep, result.as_mut_c_ptr(), cap_i32, &mut status);
 
     // ICU is inconsistent about an output that does not fit: some paths raise
     // U_BUFFER_OVERFLOW_ERROR, others truncate silently and return the length
     // they wanted. Check both, as rust_icu_ulistformatter and
     // common::buffered_string_method_with_retry do.
     if status == sys::UErrorCode::U_BUFFER_OVERFLOW_ERROR
-        || (common::Error::is_ok(status) && total_size > CAP)
+        || (common::Error::is_ok(status) && total_size_i32 > cap_i32)
     {
         // The first call only measured the output. Clear the status before
         // calling again: an ICU entry point does no work when the status it
         // receives already holds an error, so a retry that reuses a failed
         // status is a silent no-op.
         status = common::Error::OK_CODE;
+        let total_size = usize::try_from(total_size_i32).map_err(common::Error::wrapper)?;
         result.resize(total_size);
         args.format(
             fmt.rep.rep,
             result.as_mut_c_ptr(),
-            total_size as i32,
+            total_size_i32,
             &mut status,
         );
         common::Error::ok_or_warning(status)?;
     } else {
         common::Error::ok_or_warning(status)?;
+        let total_size = usize::try_from(total_size_i32).map_err(common::Error::wrapper)?;
         result.resize(total_size);
     }
     String::try_from(&result)

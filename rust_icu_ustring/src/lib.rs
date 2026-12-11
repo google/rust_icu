@@ -79,8 +79,12 @@ macro_rules! buffered_uchar_method_with_retry {
             $($before_arg: $before_arg_type,)*
             $($after_arg: $after_arg_type,)*
         ) -> Result<ustring::UChar, common::Error> {
+            let buffer_capacity_usize: usize = $buffer_capacity;
+            let buffer_capacity: i32 =
+                ::std::convert::TryFrom::try_from(buffer_capacity_usize)
+                    .map_err(common::Error::wrapper)?;
             let mut status = common::Error::OK_CODE;
-            let mut buf: Vec<sys::UChar> = vec![0; $buffer_capacity];
+            let mut buf: Vec<sys::UChar> = vec![0; buffer_capacity_usize];
 
             // Requires that any pointers that are passed in are valid.
             let full_len: i32 = unsafe {
@@ -88,7 +92,7 @@ macro_rules! buffered_uchar_method_with_retry {
                 method_to_call(
                     $($before_arg,)*
                     buf.as_mut_ptr() as *mut sys::UChar,
-                    $buffer_capacity as i32,
+                    buffer_capacity,
                     $($after_arg,)*
                     &mut status,
                 )
@@ -96,18 +100,15 @@ macro_rules! buffered_uchar_method_with_retry {
 
             // ICU methods are inconsistent in whether they silently truncate the output or treat
             // the overflow as an error, so we need to check both cases.
-            if status == sys::UErrorCode::U_BUFFER_OVERFLOW_ERROR ||
-               (common::Error::is_ok(status) &&
-                    full_len > $buffer_capacity
-                        .try_into()
-                        .map_err(|e| common::Error::wrapper(e))?) {
-                
+            if status == sys::UErrorCode::U_BUFFER_OVERFLOW_ERROR
+                || (common::Error::is_ok(status) && full_len > buffer_capacity)
+            {
                 status = common::Error::OK_CODE;
                 assert!(full_len > 0);
-                let full_len: usize = full_len
-                    .try_into()
-                    .map_err(|e| common::Error::wrapper(e))?;
-                buf.resize(full_len, 0);
+                let full_len_usize: usize =
+                    ::std::convert::TryFrom::try_from(full_len)
+                        .map_err(common::Error::wrapper)?;
+                buf.resize(full_len_usize, 0);
 
                 // Same unsafe requirements as above, plus full_len must be exactly the output
                 // buffer size.
@@ -116,7 +117,7 @@ macro_rules! buffered_uchar_method_with_retry {
                     method_to_call(
                         $($before_arg,)*
                         buf.as_mut_ptr() as *mut sys::UChar,
-                        full_len as i32,
+                        full_len,
                         $($after_arg,)*
                         &mut status,
                     )
@@ -126,11 +127,11 @@ macro_rules! buffered_uchar_method_with_retry {
             common::Error::ok_or_warning(status)?;
 
             // Adjust the size of the buffer here.
-            if (full_len >= 0) {
-                let full_len: usize = full_len
-                    .try_into()
-                    .map_err(|e| common::Error::wrapper(e))?;
-                buf.resize(full_len, 0);
+            if full_len >= 0 {
+                let full_len_usize: usize =
+                    ::std::convert::TryFrom::try_from(full_len)
+                        .map_err(common::Error::wrapper)?;
+                buf.resize(full_len_usize, 0);
             }
             Ok(ustring::UChar::from(buf))
         }
@@ -147,6 +148,7 @@ impl TryFrom<&str> for crate::UChar {
     ///
     /// Implements `u_strFromUTF8`.
     fn try_from(rust_string: &str) -> Result<Self, Self::Error> {
+        let src_len = i32::try_from(rust_string.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         let mut dest_length: i32 = 0;
         // Preflight to see how long the buffer should be. See second call below
@@ -163,7 +165,7 @@ impl TryFrom<&str> for crate::UChar {
                 0,
                 &mut dest_length,
                 rust_string.as_ptr() as *const raw::c_char,
-                rust_string.len() as i32,
+                src_len,
                 &mut status,
             );
         }
@@ -171,7 +173,8 @@ impl TryFrom<&str> for crate::UChar {
         // We expect buffer overflow error here.  The API is weird, but there you go.
         common::Error::ok_preflight(status)?;
         trace!("input  utf8->UChar*: {:?}", rust_string);
-        let mut rep: Vec<sys::UChar> = vec![0; dest_length as usize];
+        let dest_len_usize = usize::try_from(dest_length).map_err(common::Error::wrapper)?;
+        let mut rep: Vec<sys::UChar> = vec![0; dest_len_usize];
         let mut status = common::Error::OK_CODE;
         // Assumes that rust_string contains a valid rust string.  It is OK for the string to have
         // embedded zero bytes.  Assumes that 'rep' is large enough to hold the entire result.
@@ -179,10 +182,10 @@ impl TryFrom<&str> for crate::UChar {
             assert!(common::Error::is_ok(status));
             versioned_function!(u_strFromUTF8)(
                 rep.as_mut_ptr(),
-                rep.len() as i32,
+                dest_length,
                 &mut dest_length,
                 rust_string.as_ptr() as *const raw::c_char,
-                rust_string.len() as i32,
+                src_len,
                 &mut status,
             );
         }
@@ -202,6 +205,7 @@ impl TryFrom<&UChar> for String {
     ///
     /// Implements `u_strToUTF8`.
     fn try_from(u: &UChar) -> Result<String, Self::Error> {
+        let src_len = i32::try_from(u.rep.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         let mut dest_length: i32 = 0;
         // First probe for required destination length.
@@ -212,7 +216,7 @@ impl TryFrom<&UChar> for String {
                 0,
                 &mut dest_length,
                 u.rep.as_ptr(),
-                u.rep.len() as i32,
+                src_len,
                 &mut status,
             );
         }
@@ -224,7 +228,8 @@ impl TryFrom<&UChar> for String {
         common::Error::ok_preflight(status)?;
 
         // Buffer to store the converted string.
-        let mut buf: Vec<u8> = vec![0; dest_length as usize];
+        let dest_len_usize = usize::try_from(dest_length).map_err(common::Error::wrapper)?;
+        let mut buf: Vec<u8> = vec![0; dest_len_usize];
         trace!("pre:  result UChar*->utf8 buf[{}]: {:?}", buf.len(), buf);
         let mut status = common::Error::OK_CODE;
 
@@ -234,10 +239,10 @@ impl TryFrom<&UChar> for String {
             assert!(common::Error::is_ok(status));
             versioned_function!(u_strToUTF8)(
                 buf.as_mut_ptr() as *mut raw::c_char,
-                buf.len() as i32,
+                dest_length,
                 &mut dest_length,
                 u.rep.as_ptr(),
-                u.rep.len() as i32,
+                src_len,
                 &mut status,
             );
         }

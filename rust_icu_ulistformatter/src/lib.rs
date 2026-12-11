@@ -32,7 +32,7 @@ use {
     rust_icu_common as common, rust_icu_sys as sys,
     rust_icu_sys::versioned_function,
     rust_icu_ustring as ustring,
-    std::{convert::TryFrom, convert::TryInto, ffi, ptr},
+    std::{convert::TryFrom, ffi, ptr},
 };
 
 #[derive(Debug)]
@@ -100,9 +100,11 @@ impl UListFormatter {
     // TODO: this method call is repetitive, and should probably be pulled out into a macro.
     // TODO: rename this function into format_uchar.
     pub fn format_uchar(&self, list: &[&str]) -> Result<ustring::UChar, common::Error> {
+        let len_i32 = i32::try_from(list.len()).map_err(common::Error::wrapper)?;
         let list_ustr = UCharArray::try_from(list)?;
         const CAPACITY: usize = 200;
-        let (pointers, strlens, len) = unsafe { list_ustr.as_pascal_strings() };
+        let capacity_i32 = i32::try_from(CAPACITY).map_err(common::Error::wrapper)?;
+        let (pointers, strlens, _len) = unsafe { list_ustr.as_pascal_strings() };
 
         // This is similar to buffered_string_method_with_retry, except the buffer
         // consists of [sys::UChar]s.
@@ -115,37 +117,36 @@ impl UListFormatter {
                 self.rep.as_ptr(),
                 pointers as *const *const sys::UChar,
                 strlens as *const i32,
-                len as i32,
+                len_i32,
                 buf.as_mut_ptr(),
-                CAPACITY as i32,
+                capacity_i32,
                 &mut status,
             )
         };
         if status == sys::UErrorCode::U_BUFFER_OVERFLOW_ERROR
-            || (common::Error::is_ok(status)
-                && full_len > CAPACITY.try_into().map_err(|e| common::Error::wrapper(e))?)
+            || (common::Error::is_ok(status) && full_len > capacity_i32)
         {
             status = common::Error::OK_CODE;
             assert!(full_len > 0);
-            let full_len: usize = full_len.try_into().map_err(|e| common::Error::wrapper(e))?;
-            buf.resize(full_len, 0);
+            let full_len_usize = usize::try_from(full_len).map_err(common::Error::wrapper)?;
+            buf.resize(full_len_usize, 0);
             unsafe {
                 assert!(common::Error::is_ok(status), "status: {:?}", status);
                 versioned_function!(ulistfmt_format)(
                     self.rep.as_ptr(),
                     pointers as *const *const sys::UChar,
                     strlens as *const i32,
-                    len as i32,
+                    len_i32,
                     buf.as_mut_ptr(),
-                    buf.len() as i32,
+                    full_len,
                     &mut status,
                 )
             };
         }
         common::Error::ok_or_warning(status)?;
         if full_len >= 0 {
-            let full_len: usize = full_len.try_into().map_err(|e| common::Error::wrapper(e))?;
-            buf.resize(full_len, 0);
+            let full_len_usize = usize::try_from(full_len).map_err(common::Error::wrapper)?;
+            buf.resize(full_len_usize, 0);
         }
         Ok(ustring::UChar::from(buf))
     }
@@ -176,13 +177,17 @@ where
 
     /// Creates a new [UCharArray] from an array of string-like types.
     fn try_from(list: &[T]) -> Result<Self, Self::Error> {
+        let _ = i32::try_from(list.len()).map_err(common::Error::wrapper)?;
         let mut elements: Vec<ustring::UChar> = Vec::with_capacity(list.len());
         for element in list {
             let uchar = ustring::UChar::try_from(element.as_ref())?;
             elements.push(uchar);
         }
         let pointers = elements.iter().map(|e| e.as_c_ptr()).collect();
-        let strlens = elements.iter().map(|e| e.len() as i32).collect();
+        let strlens = elements
+            .iter()
+            .map(|e| i32::try_from(e.len()).map_err(common::Error::wrapper))
+            .collect::<Result<Vec<i32>, common::Error>>()?;
         Ok(UCharArray {
             elements,
             pointers,
@@ -243,7 +248,10 @@ impl UCharArray {
             })
             .collect::<Vec<ustring::UChar>>();
         let pointers = elements.iter().map(|e| e.as_c_ptr()).collect();
-        let strlens = elements.iter().map(|e| e.len() as i32).collect();
+        let strlens = elements
+            .iter()
+            .map(|e| i32::try_from(e.len()).expect("element length exceeds i32::MAX"))
+            .collect();
 
         UCharArray {
             elements,

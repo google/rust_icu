@@ -56,6 +56,7 @@ impl UCalendar {
         locale: &str,
         cal_type: sys::UCalendarType,
     ) -> Result<UCalendar, common::Error> {
+        let zone_id_len = i32::try_from(zone_id.len()).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         let asciiz_locale = ffi::CString::new(locale).map_err(common::Error::wrapper)?;
         // Requires that zone_id contains a valid Unicode character representation with known
@@ -65,7 +66,7 @@ impl UCalendar {
         let raw_ucal = unsafe {
             versioned_function!(ucal_open)(
                 zone_id.as_c_ptr(),
-                zone_id.len() as i32,
+                zone_id_len,
                 asciiz_locale.as_ptr(),
                 cal_type,
                 &mut status,
@@ -223,26 +224,28 @@ pub fn get_default_time_zone() -> Result<String, common::Error> {
     
     // Use a loop to recover if the time zone length changes between preflight and fetch.
     loop {
+        let capacity_i32 = i32::try_from(capacity).map_err(common::Error::wrapper)?;
         let mut status = common::Error::OK_CODE;
         let mut uchar = ustring::UChar::new_with_capacity(capacity);
-        
-        let len = unsafe {
+
+        let len_i32 = unsafe {
             assert!(common::Error::is_ok(status));
             versioned_function!(ucal_getDefaultTimeZone)(
-                uchar.as_mut_c_ptr(), 
-                capacity as i32, 
-                &mut status
+                uchar.as_mut_c_ptr(),
+                capacity_i32,
+                &mut status,
             )
-        } as usize;
+        };
 
         if status == sys::UErrorCode::U_BUFFER_OVERFLOW_ERROR
-            || (common::Error::is_ok(status) && len > capacity)
+            || (common::Error::is_ok(status) && len_i32 > capacity_i32)
         {
-            capacity = len;
+            capacity = usize::try_from(len_i32).map_err(common::Error::wrapper)?;
             continue; // Buffer was too small. Resize to required `len` and retry.
         }
-        
+
         common::Error::ok_or_warning(status)?;
+        let len = usize::try_from(len_i32).map_err(common::Error::wrapper)?;
         uchar.resize(len);
         trace!("result: {:?}", uchar);
         return String::try_from(&uchar);

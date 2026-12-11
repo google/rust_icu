@@ -61,12 +61,13 @@ impl TryFrom<&[&str]> for Enumeration {
     ///
     /// Implements `uenum_openCharStringsEnumeration`
     fn try_from(v: &[&str]) -> Result<Enumeration, common::Error> {
+        let count = i32::try_from(v.len()).map_err(common::Error::wrapper)?;
         let raw = common::CStringVec::new(v)?;
         let mut status = common::Error::OK_CODE;
         let rep: *mut sys::UEnumeration = unsafe {
             versioned_function!(uenum_openCharStringsEnumeration)(
                 raw.as_c_array(),
-                raw.len() as i32,
+                count,
                 &mut status,
             )
         };
