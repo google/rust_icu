@@ -1690,6 +1690,22 @@ impl Default for UText {
         }
     }
 }
+
+impl UMeasurementSystem {
+    pub const UMS_SI: UMeasurementSystem = UMeasurementSystem(0);
+    pub const UMS_US: UMeasurementSystem = UMeasurementSystem(1);
+    pub const UMS_UK: UMeasurementSystem = UMeasurementSystem(2);
+    pub const UMS_LIMIT: UMeasurementSystem = UMeasurementSystem(3);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialOrd, PartialEq, Eq)]
+pub struct UMeasurementSystem(pub ::std::os::raw::c_uint);
+extern "C" {
+    pub fn ulocdata_getMeasurementSystem_70(
+        localeID: *const ::std::os::raw::c_char,
+        status: *mut UErrorCode,
+    ) -> UMeasurementSystem;
+}
 extern "C" {
     pub fn utext_setup_70(ut: *mut UText, extraSpace: i32, status: *mut UErrorCode) -> *mut UText;
 }

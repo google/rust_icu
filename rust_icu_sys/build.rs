@@ -50,6 +50,7 @@ mod inner {
             "ufieldpositer",
             "uformattable",
             "ulistformatter",
+            "ulocdata",
             "umisc",
             "umsg",
             "unum",
@@ -82,6 +83,7 @@ mod inner {
             "ufmt_.*",
             "ulistfmt_.*",
             "uloc_.*",
+            "ulocdata_getMeasurementSystem.*",
             "umsg_.*",
             "unum_.*",
             "unumf_.*",
@@ -145,7 +147,8 @@ mod inner {
             "UFormattedList.*",
             "ULineBreakTag",
             "UListFormatter.*",
-            "ULoc.*",
+            "ULocAvailableType",
+            "ULocDataLocaleType",
             "ULOC.*",
             "UMessageFormat",
             "UNUM.*",
@@ -221,6 +224,8 @@ mod inner {
             .default_enum_style(bindgen::EnumVariation::Rust {
                 non_exhaustive: false,
             })
+            // ICU can return a sentinel or a value from locale data.
+            .newtype_enum("UMeasurementSystem")
             // Bindings are pretty much unreadable without rustfmt.
             .formatter(bindgen::Formatter::Rustfmt)
             // These attributes are useful to have around for generated types.
