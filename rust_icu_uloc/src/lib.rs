@@ -213,6 +213,18 @@ impl ULoc {
         self.call_buffered_string_method_to_option(versioned_function!(uloc_getVariant))
     }
 
+    /// Returns the measurement system for this locale using `ulocdata_getMeasurementSystem`.
+    pub fn measurement_system(&self) -> Result<sys::UMeasurementSystem, common::Error> {
+        let locale = self.as_c_str();
+        let mut status = sys::UErrorCode::U_ZERO_ERROR;
+        // SAFETY: Both pointers remain valid for the duration of the call.
+        let system = unsafe {
+            versioned_function!(ulocdata_getMeasurementSystem)(locale.as_ptr(), &mut status)
+        };
+        common::Error::ok_or_warning(status)?;
+        Ok(system)
+    }
+
     /// Implements `uloc_getName`.
     pub fn name(&self) -> Option<String> {
         self.call_buffered_string_method_to_option(versioned_function!(uloc_getName))
@@ -774,6 +786,23 @@ fn cstring_to_string(input: &ffi::CString) -> String {
 #[cfg(test)]
 mod tests {
     use {super::*, anyhow::Error};
+
+    #[test]
+    fn test_measurement_system() -> Result<(), Error> {
+        for (locale, expected) in [
+            ("en_US", sys::UMeasurementSystem::UMS_US),
+            ("en_GB", sys::UMeasurementSystem::UMS_UK),
+            ("fr_FR", sys::UMeasurementSystem::UMS_SI),
+        ] {
+            assert_eq!(
+                ULoc::try_from(locale)?.measurement_system()?,
+                expected,
+                "{}",
+                locale
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn test_language() -> Result<(), Error> {

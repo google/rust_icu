@@ -49,6 +49,7 @@ readonly BINDGEN_SOURCE_MODULES=(
         "ufieldpositer"
         "uformattable"
         "ulistformatter"
+        "ulocdata"
         "umisc"
         "umsg"
         "unum"
@@ -93,7 +94,8 @@ readonly BINDGEN_ALLOWLIST_TYPES=(
         "ULOC.*"
         "ULineBreakTag"
         "UListFormatter.*"
-        "ULoc.*"
+        "ULocAvailableType"
+        "ULocDataLocaleType"
         "UMessageFormat"
         "UNUM.*"
         "UNumber.*",
@@ -133,6 +135,7 @@ readonly BINDGEN_ALLOWLIST_FUNCTIONS=(
         "ufmt_.*"
         "ulistfmt_.*"
         "uloc_.*"
+        "ulocdata_getMeasurementSystem.*"
         "umsg_.*"
         "unum_.*"
         "unumf_.*"
@@ -247,6 +250,7 @@ function main() {
   local _output_file="${OUTPUT_DIR}/lib_${_icu_version_major}.rs"
   "${_bindgen}" \
     --default-enum-style=rust \
+    --newtype-enum=UMeasurementSystem \
     --no-doc-comments \
     --with-derive-default \
     --with-derive-hash \
